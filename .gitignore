@@ -1,0 +1,4 @@
+# Never commit real secrets
+private/config.php
+*.log
+.DS_Store
