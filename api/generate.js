@@ -1,0 +1,111 @@
+const SECTION_KEYS = ['title', 'executive_summary', 'challenge', 'solution', 'timeline', 'investment', 'next_steps'];
+
+function clean(value, max = 4000) {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+module.exports = async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Use POST.' });
+  }
+
+  const input = typeof req.body === 'string' ? safeJson(req.body) : (req.body || {});
+  if (!input) {
+    return res.status(400).json({ error: 'Invalid request.' });
+  }
+
+  const client = clean(input.client, 200);
+  const scope = clean(input.scope);
+  if (!client || !scope) {
+    return res.status(400).json({ error: 'Client name and scope are required.' });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    console.error('GEMINI_API_KEY is not set');
+    return res.status(500).json({ error: 'Server is not configured. Please contact the site owner.' });
+  }
+
+  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+  const tone = ['formal', 'friendly', 'direct'].includes(input.tone) ? input.tone : 'formal';
+
+  const prompt = [
+    'You write B2B proposals. Return ONLY a JSON object with these string keys:',
+    'title, executive_summary, challenge, solution, timeline, investment, next_steps.',
+    'Use "\\n" for line breaks inside a value. Use "• " for bullet points. No markdown.',
+    '',
+    `Client: ${client}`,
+    `Audience: ${clean(input.audience, 200)}`,
+    `Proposal type: ${clean(input.type, 100)}`,
+    `Pain points and goals: ${clean(input.pain)}`,
+    `Deliverables and scope: ${scope}`,
+    `Timeline: ${clean(input.timeline, 200)}`,
+    `Pricing notes: ${clean(input.pricing, 1000)}`,
+    `Tone: ${tone}`,
+    '',
+    'Rules:',
+    '- Write the challenge section from the client\'s pain points and goals.',
+    '- Do not invent prices, dates, guarantees, or client facts.',
+    '- If pricing is missing, write "[Pricing to be confirmed.]" in the investment section.',
+    '- Keep each section concise and specific to this client.'
+  ].join('\n');
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+  let aiRes;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 55000);
+    aiRes = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+  } catch (err) {
+    console.error('Gemini request failed:', err.message);
+    return res.status(502).json({ error: 'AI service is unavailable. Please try again.' });
+  }
+
+  if (!aiRes.ok) {
+    console.error('Gemini error', aiRes.status, await aiRes.text());
+    return res.status(502).json({ error: 'AI service is unavailable. Please try again.' });
+  }
+
+  const data = await aiRes.json();
+  let text = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+  text = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+
+  const parsed = safeJson(text);
+  if (!parsed || typeof parsed !== 'object') {
+    console.error('Gemini returned non-JSON text:', text.slice(0, 300));
+    return res.status(502).json({ error: 'Could not read the AI response. Please try again.' });
+  }
+
+  const result = {};
+  for (const key of SECTION_KEYS) {
+    result[key] = typeof parsed[key] === 'string' ? parsed[key] : '';
+  }
+  if (!result.executive_summary) {
+    return res.status(502).json({ error: 'The AI response was incomplete. Please try again.' });
+  }
+
+  return res.status(200).json(result);
+};
+
+function safeJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}

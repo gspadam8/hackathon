@@ -1,4 +1,0 @@
-# Block direct access to anything that is not an intended endpoint
-<FilesMatch "^(config|\.env)">
-  Require all denied
-</FilesMatch>
