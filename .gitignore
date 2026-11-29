@@ -1,4 +1,7 @@
-# Never commit real secrets
-private/config.php
+.env
+.env.*
+private/
+config.php
 *.log
 .DS_Store
+node_modules/

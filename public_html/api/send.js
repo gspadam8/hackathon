@@ -1,10 +1,9 @@
+const logToSheet = require('../lib/sheet');
+
 function escapeHtml(value) {
   return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function block(heading, text) {
@@ -12,6 +11,10 @@ function block(heading, text) {
     `<h2 style="font-size:16px;color:#1d4ed8;text-transform:uppercase;margin:24px 0 6px;">${escapeHtml(heading)}</h2>` +
     `<p style="font-size:15px;line-height:1.6;color:#111827;margin:0;">${escapeHtml(text).replace(/\n/g, '<br>')}</p>`
   );
+}
+
+function safeJson(text) {
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 module.exports = async (req, res) => {
@@ -62,17 +65,14 @@ module.exports = async (req, res) => {
   try {
     brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'accept': 'application/json',
-        'api-key': apiKey
-      },
+      headers: { 'Content-Type': 'application/json', 'accept': 'application/json', 'api-key': apiKey },
       body: JSON.stringify({
         sender: { name: senderName, email: senderEmail },
         to: [{ email: toEmail, name: toName || toEmail }],
         subject: `Proposal: ${title}`,
         htmlContent: html
-      })
+      }),
+      signal: AbortSignal.timeout(25000)
     });
   } catch (err) {
     console.error('Brevo connection error:', err.message);
@@ -84,13 +84,12 @@ module.exports = async (req, res) => {
     return res.status(502).json({ error: 'The email could not be sent. Check that the sender is verified and try again.' });
   }
 
-  return res.status(200).json({ ok: true, message: `Proposal sent to ${toEmail}` });
-};
+  const sheetSaved = await logToSheet('sent', {
+    title,
+    contact_name: toName,
+    client_email: toEmail,
+    status: 'sent'
+  });
 
-function safeJson(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
+  return res.status(200).json({ ok: true, message: `Proposal sent to ${toEmail}`, sheetSaved });
+};

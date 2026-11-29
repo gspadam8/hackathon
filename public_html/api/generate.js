@@ -1,7 +1,13 @@
+const logToSheet = require('../lib/sheet');
+
 const SECTION_KEYS = ['title', 'executive_summary', 'challenge', 'solution', 'timeline', 'investment', 'next_steps'];
 
 function clean(value, max = 4000) {
   return String(value ?? '').trim().slice(0, max);
+}
+
+function safeJson(text) {
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 module.exports = async (req, res) => {
@@ -16,9 +22,17 @@ module.exports = async (req, res) => {
     return res.status(400).json({ error: 'Invalid request.' });
   }
 
-  const client = clean(input.client, 200);
-  const scope = clean(input.scope);
-  if (!client || !scope) {
+  const brief = {
+    client: clean(input.client, 200),
+    audience: clean(input.audience, 200),
+    type: clean(input.type, 100),
+    pain: clean(input.pain),
+    scope: clean(input.scope),
+    timeline: clean(input.timeline, 200),
+    pricing: clean(input.pricing, 1000),
+    tone: ['formal', 'friendly', 'direct'].includes(input.tone) ? input.tone : 'formal'
+  };
+  if (!brief.client || !brief.scope) {
     return res.status(400).json({ error: 'Client name and scope are required.' });
   }
 
@@ -29,21 +43,20 @@ module.exports = async (req, res) => {
   }
 
   const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
-  const tone = ['formal', 'friendly', 'direct'].includes(input.tone) ? input.tone : 'formal';
 
   const prompt = [
     'You write B2B proposals. Return ONLY a JSON object with these string keys:',
     'title, executive_summary, challenge, solution, timeline, investment, next_steps.',
     'Use "\\n" for line breaks inside a value. Use "• " for bullet points. No markdown.',
     '',
-    `Client: ${client}`,
-    `Audience: ${clean(input.audience, 200)}`,
-    `Proposal type: ${clean(input.type, 100)}`,
-    `Pain points and goals: ${clean(input.pain)}`,
-    `Deliverables and scope: ${scope}`,
-    `Timeline: ${clean(input.timeline, 200)}`,
-    `Pricing notes: ${clean(input.pricing, 1000)}`,
-    `Tone: ${tone}`,
+    `Client: ${brief.client}`,
+    `Audience: ${brief.audience}`,
+    `Proposal type: ${brief.type}`,
+    `Pain points and goals: ${brief.pain}`,
+    `Deliverables and scope: ${brief.scope}`,
+    `Timeline: ${brief.timeline}`,
+    `Pricing notes: ${brief.pricing}`,
+    `Tone: ${brief.tone}`,
     '',
     'Rules:',
     '- Write the challenge section from the client\'s pain points and goals.',
@@ -56,21 +69,15 @@ module.exports = async (req, res) => {
 
   let aiRes;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 55000);
     aiRes = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
       }),
-      signal: controller.signal
+      signal: AbortSignal.timeout(55000)
     });
-    clearTimeout(timer);
   } catch (err) {
     console.error('Gemini request failed:', err.message);
     return res.status(502).json({ error: 'AI service is unavailable. Please try again.' });
@@ -99,13 +106,16 @@ module.exports = async (req, res) => {
     return res.status(502).json({ error: 'The AI response was incomplete. Please try again.' });
   }
 
-  return res.status(200).json(result);
-};
+  const sheetSaved = await logToSheet('generated', {
+    client: brief.client,
+    audience: brief.audience,
+    type: brief.type,
+    tone: brief.tone,
+    timeline: brief.timeline,
+    pricing: brief.pricing,
+    title: result.title,
+    status: 'draft'
+  });
 
-function safeJson(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
+  return res.status(200).json({ ...result, sheetSaved });
+};
