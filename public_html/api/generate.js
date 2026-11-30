@@ -1,7 +1,7 @@
 const logToSheet = require('../lib/sheet');
 
 const SECTION_KEYS = ['title', 'executive_summary', 'challenge', 'solution', 'timeline', 'investment', 'next_steps'];
-const RETRYABLE = new Set([429, 500, 503]);
+const RETRYABLE = new Set([500, 502, 503, 504]);
 
 function clean(value, max = 4000) {
   return String(value ?? '').trim().slice(0, max);
@@ -13,8 +13,6 @@ function safeJson(text) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// Tolerant JSON parser: strips code fences, cuts to the outer { }, and
-// escapes raw newlines/tabs that appear inside string values.
 function parseLoose(raw) {
   let t = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   const a = t.indexOf('{');
@@ -46,7 +44,6 @@ function parseLoose(raw) {
   return p && typeof p === 'object' ? p : null;
 }
 
-// Returns a result object with all section keys, or null if unusable.
 function toResult(raw) {
   const parsed = parseLoose(raw);
   if (!parsed) return null;
@@ -55,6 +52,74 @@ function toResult(raw) {
     result[key] = typeof parsed[key] === 'string' ? parsed[key] : '';
   }
   return result.executive_summary ? result : null;
+}
+
+// Last resort: build the proposal from the brief only. No invented facts.
+function templateResult(b) {
+  const bullets = s => {
+    const items = String(s || '').split(/\n|;/).map(x => x.trim()).filter(Boolean);
+    return items.length ? items.map(x => '• ' + x.replace(/^[•\-*]\s*/, '')).join('\n') : '[Scope to be confirmed.]';
+  };
+  const type = b.type || 'Proposal';
+  return {
+    title: `${type} for ${b.client}`,
+    executive_summary: `This proposal outlines how we can support ${b.client}${b.audience ? ' (' + b.audience + ')' : ''} with the work described below. It covers the challenge, our proposed solution, timeline, investment and next steps.`,
+    challenge: b.pain ? b.pain : '[Challenges and goals to be confirmed with the client.]',
+    solution: bullets(b.scope),
+    timeline: b.timeline ? b.timeline : '[Timeline to be confirmed.]',
+    investment: b.pricing ? b.pricing : '[Pricing to be confirmed.]',
+    next_steps: '• Review this proposal\n• Share feedback or questions\n• Confirm scope, timeline and investment\n• Agree on a start date'
+  };
+}
+
+async function callGemini(model, key, prompt, timeoutMs) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.6, maxOutputTokens: 8192 }
+    }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (!r.ok) return { status: r.status, err: (await r.text()).slice(0, 200) };
+  const data = await r.json();
+  const cand = data?.candidates?.[0];
+  const text = (cand?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+  return { status: 200, text, finish: cand?.finishReason };
+}
+
+async function callGroq(model, key, prompt, timeoutMs) {
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: 'user', content: prompt }],
+      response_format: { type: 'json_object' },
+      temperature: 0.6,
+      max_tokens: 4000
+    }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (!r.ok) return { status: r.status, err: (await r.text()).slice(0, 200) };
+  const data = await r.json();
+  return { status: 200, text: data?.choices?.[0]?.message?.content ?? '' };
+}
+
+async function listGroqModels(key) {
+  try {
+    const r = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { 'Authorization': `Bearer ${key}` },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!r.ok) return [];
+    const data = await r.json();
+    return (data?.data || [])
+      .map(m => m.id)
+      .filter(id => id && !/whisper|guard|tts|orpheus|playai|prompt|embed/i.test(id));
+  } catch { return []; }
 }
 
 module.exports = async (req, res) => {
@@ -105,104 +170,83 @@ module.exports = async (req, res) => {
   ].join('\n');
 
   const start = Date.now();
+  const errors = [];
   let result = null;
   let provider = '';
-  let lastError = '';
 
-  // 1) Gemini models (main, then GEMINI_FALLBACK_MODEL list). Stops by 35s so Groq can run.
+  // 1) Gemini: every model in [GEMINI_MODEL, ...GEMINI_FALLBACK_MODEL]. Any failure -> next model.
   const geminiKey = process.env.GEMINI_API_KEY;
   if (geminiKey) {
-    const main = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
-    const fallbacks = (process.env.GEMINI_FALLBACK_MODEL || '').split(',').map(s => s.trim()).filter(Boolean);
-    const geminiDeadline = start + 35000;
+    const models = [process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+      ...(process.env.GEMINI_FALLBACK_MODEL || '').split(',')]
+      .map(s => s.trim()).filter(Boolean);
+    const geminiDeadline = start + 30000;
 
-    outer:
-    for (const m of [main, ...fallbacks]) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
-      for (let attempt = 1; attempt <= 2; attempt++) {
+    for (const m of [...new Set(models)]) {
+      for (let attempt = 1; attempt <= 2 && !result; attempt++) {
         const remaining = geminiDeadline - Date.now();
-        if (remaining < 8000) break outer;
-        let aiRes = null;
+        if (remaining < 5000) break;
         try {
-          aiRes = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.6,
-                maxOutputTokens: 8192
-              }
-            }),
-            signal: AbortSignal.timeout(Math.min(20000, remaining))
-          });
-        } catch (err) {
-          lastError = `gemini ${m}: ${err.message}`;
-          break; // timeout or network error: next model
-        }
-
-        if (aiRes.ok) {
-          const data = await aiRes.json();
-          const cand = data?.candidates?.[0];
-          const parts = cand?.content?.parts || [];
-          const text = parts.filter(p => !p.thought).map(p => p.text || '').join('');
-          result = toResult(text);
-          if (result) {
-            provider = `gemini:${m}`;
-            break outer;
+          const r = await callGemini(m, geminiKey, prompt, Math.min(15000, remaining));
+          if (r.status === 200) {
+            result = toResult(r.text);
+            if (result) { provider = `gemini:${m}`; break; }
+            errors.push(`gemini ${m}: unusable output (finish ${r.finish}, ${r.text.length} chars)`);
+            break;
           }
-          lastError = `gemini ${m} unusable output (finishReason ${cand?.finishReason}, ${text.length} chars)`;
-          console.error('Gemini output not usable:', m, cand?.finishReason, text.length, text.slice(0, 200), '...', text.slice(-120));
-          break; // next model, then Groq
+          errors.push(`gemini ${m} ${r.status}: ${r.err}`);
+          if (!RETRYABLE.has(r.status)) break; // 429 quota, 404, 400: go to next model now
+          await sleep(1000);
+        } catch (err) {
+          errors.push(`gemini ${m}: ${err.message}`);
+          break; // timeout/network: next model
         }
-        lastError = `gemini ${m} status ${aiRes.status}: ${(await aiRes.text()).slice(0, 300)}`;
-        if (!RETRYABLE.has(aiRes.status)) break;
-        if (attempt < 2) await sleep(2000);
       }
+      if (result) break;
     }
   }
 
-  // 2) Groq fallback. Runs if Gemini gave no usable proposal.
+  // 2) Groq: GROQ_MODEL (comma list ok), then defaults, then models the key can actually use.
   const groqKey = process.env.GROQ_API_KEY;
   if (!result && groqKey) {
-    const timeLeft = 56000 - (Date.now() - start);
-    if (timeLeft > 8000) {
-      const groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+    const groqDeadline = start + 52000;
+    const tried = new Set();
+    let queue = [...(process.env.GROQ_MODEL || '').split(','), 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']
+      .map(s => s.trim()).filter(Boolean);
+    let listed = false;
+
+    while (!result && queue.length && tried.size < 4) {
+      const m = queue.shift();
+      if (tried.has(m)) continue;
+      tried.add(m);
+      const remaining = groqDeadline - Date.now();
+      if (remaining < 5000) break;
       try {
-        const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${groqKey}` },
-          body: JSON.stringify({
-            model: groqModel,
-            messages: [{ role: 'user', content: prompt }],
-            response_format: { type: 'json_object' },
-            temperature: 0.6,
-            max_tokens: 4000
-          }),
-          signal: AbortSignal.timeout(Math.min(25000, timeLeft))
-        });
-        if (groqRes.ok) {
-          const data = await groqRes.json();
-          const text = data?.choices?.[0]?.message?.content ?? '';
-          result = toResult(text);
-          if (result) {
-            provider = `groq:${groqModel}`;
-          } else {
-            lastError += ` | groq unusable output: ${text.slice(0, 200)}`;
-          }
+        const r = await callGroq(m, groqKey, prompt, Math.min(20000, remaining));
+        if (r.status === 200) {
+          result = toResult(r.text);
+          if (result) { provider = `groq:${m}`; break; }
+          errors.push(`groq ${m}: unusable output`);
         } else {
-          lastError += ` | groq status ${groqRes.status}: ${(await groqRes.text()).slice(0, 300)}`;
+          errors.push(`groq ${m} ${r.status}: ${r.err}`);
+          if ((r.status === 404 || r.status === 400) && !listed) {
+            listed = true;
+            queue = queue.concat(await listGroqModels(groqKey));
+          }
         }
       } catch (err) {
-        lastError += ` | groq: ${err.message}`;
+        errors.push(`groq ${m}: ${err.message}`);
       }
     }
   }
 
+  // 3) Last resort: template from the brief, so the user always gets a proposal.
   if (!result) {
-    console.error('All AI providers failed:', lastError || 'no API keys configured');
-    return res.status(502).json({ error: 'The AI is busy right now. Please wait a moment and try again.' });
+    console.error('All AI providers failed, using template:', errors.join(' | ') || 'no API keys configured');
+    result = templateResult(brief);
+    provider = 'template';
+  } else if (errors.length) {
+    console.warn('Fallback used:', provider, '| earlier errors:', errors.join(' | '));
   }
 
   const sheetSaved = await logToSheet('generated', {
