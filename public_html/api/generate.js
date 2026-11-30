@@ -65,39 +65,49 @@ module.exports = async (req, res) => {
     '- Keep each section concise and specific to this client.'
   ].join('\n');
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-
-  // Retry briefly on busy or rate-limit responses (503, 429, 500).
-  // Two attempts stay within the 60s function limit set in vercel.json.
+  // Try the main model first, then any fallbacks listed in GEMINI_FALLBACK_MODEL
+  // (comma-separated). Stops before the 60s function limit.
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODEL || '').split(',').map(s => s.trim()).filter(Boolean);
+  const models = [model, ...fallbacks];
+  const deadline = Date.now() + 50000;
   const RETRYABLE = new Set([429, 500, 503]);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
   let aiRes = null;
   let lastError = '';
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      aiRes = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
-        }),
-        signal: AbortSignal.timeout(27000)
-      });
-    } catch (err) {
-      lastError = err.message;
-      aiRes = null;
-    }
 
-    if (aiRes && aiRes.ok) break;
-    if (aiRes) {
-      lastError = `status ${aiRes.status}: ${(await aiRes.text()).slice(0, 300)}`;
-      if (!RETRYABLE.has(aiRes.status)) break;
+  outer:
+  for (const m of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const remaining = deadline - Date.now();
+      if (remaining < 8000) break outer;
+      try {
+        aiRes = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
+          }),
+          signal: AbortSignal.timeout(Math.min(27000, remaining))
+        });
+      } catch (err) {
+        lastError = `${m}: ${err.message}`;
+        aiRes = null;
+      }
+
+      if (aiRes && aiRes.ok) break outer;
+      if (aiRes) {
+        lastError = `${m} status ${aiRes.status}: ${(await aiRes.text()).slice(0, 300)}`;
+        if (!RETRYABLE.has(aiRes.status)) break; // e.g. 404 model retired: try next model
+      }
+      if (attempt < 2 && deadline - Date.now() > 4000) await sleep(2000);
     }
-    if (attempt < 2) await new Promise(r => setTimeout(r, 2000));
   }
 
   if (!aiRes || !aiRes.ok) {
-    console.error('Gemini failed after retries:', lastError);
+    console.error('Gemini failed after retries and fallbacks:', lastError);
     return res.status(502).json({ error: 'The AI is busy right now. Please wait a moment and try again.' });
   }
 
