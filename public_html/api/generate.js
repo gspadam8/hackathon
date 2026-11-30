@@ -67,25 +67,38 @@ module.exports = async (req, res) => {
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
-  let aiRes;
-  try {
-    aiRes = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
-      }),
-      signal: AbortSignal.timeout(55000)
-    });
-  } catch (err) {
-    console.error('Gemini request failed:', err.message);
-    return res.status(502).json({ error: 'AI service is unavailable. Please try again.' });
+  // Retry briefly on busy or rate-limit responses (503, 429, 500).
+  // Two attempts stay within the 60s function limit set in vercel.json.
+  const RETRYABLE = new Set([429, 500, 503]);
+  let aiRes = null;
+  let lastError = '';
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      aiRes = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
+        }),
+        signal: AbortSignal.timeout(27000)
+      });
+    } catch (err) {
+      lastError = err.message;
+      aiRes = null;
+    }
+
+    if (aiRes && aiRes.ok) break;
+    if (aiRes) {
+      lastError = `status ${aiRes.status}: ${(await aiRes.text()).slice(0, 300)}`;
+      if (!RETRYABLE.has(aiRes.status)) break;
+    }
+    if (attempt < 2) await new Promise(r => setTimeout(r, 2000));
   }
 
-  if (!aiRes.ok) {
-    console.error('Gemini error', aiRes.status, await aiRes.text());
-    return res.status(502).json({ error: 'AI service is unavailable. Please try again.' });
+  if (!aiRes || !aiRes.ok) {
+    console.error('Gemini failed after retries:', lastError);
+    return res.status(502).json({ error: 'The AI is busy right now. Please wait a moment and try again.' });
   }
 
   const data = await aiRes.json();
