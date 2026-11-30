@@ -13,6 +13,50 @@ function safeJson(text) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// Tolerant JSON parser: strips code fences, cuts to the outer { }, and
+// escapes raw newlines/tabs that appear inside string values.
+function parseLoose(raw) {
+  let t = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  const a = t.indexOf('{');
+  const b = t.lastIndexOf('}');
+  if (a === -1 || b <= a) return null;
+  t = t.slice(a, b + 1);
+
+  let p = safeJson(t);
+  if (p && typeof p === 'object') return p;
+
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (const ch of t) {
+    if (inStr) {
+      if (esc) { out += ch; esc = false; continue; }
+      if (ch === '\\') { out += ch; esc = true; continue; }
+      if (ch === '"') { out += ch; inStr = false; continue; }
+      if (ch === '\n') { out += '\\n'; continue; }
+      if (ch === '\r') { continue; }
+      if (ch === '\t') { out += '\\t'; continue; }
+      out += ch;
+    } else {
+      if (ch === '"') inStr = true;
+      out += ch;
+    }
+  }
+  p = safeJson(out);
+  return p && typeof p === 'object' ? p : null;
+}
+
+// Returns a result object with all section keys, or null if unusable.
+function toResult(raw) {
+  const parsed = parseLoose(raw);
+  if (!parsed) return null;
+  const result = {};
+  for (const key of SECTION_KEYS) {
+    result[key] = typeof parsed[key] === 'string' ? parsed[key] : '';
+  }
+  return result.executive_summary ? result : null;
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
 
@@ -61,12 +105,11 @@ module.exports = async (req, res) => {
   ].join('\n');
 
   const start = Date.now();
-  let text = '';
+  let result = null;
   let provider = '';
   let lastError = '';
 
-  // 1) Gemini models (main model, then GEMINI_FALLBACK_MODEL list). Stops by 35s
-  //    so Groq still has time to run.
+  // 1) Gemini models (main, then GEMINI_FALLBACK_MODEL list). Stops by 35s so Groq can run.
   const geminiKey = process.env.GEMINI_API_KEY;
   if (geminiKey) {
     const main = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
@@ -86,7 +129,11 @@ module.exports = async (req, res) => {
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
             body: JSON.stringify({
               contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.6,
+                maxOutputTokens: 8192
+              }
             }),
             signal: AbortSignal.timeout(Math.min(20000, remaining))
           });
@@ -97,38 +144,53 @@ module.exports = async (req, res) => {
 
         if (aiRes.ok) {
           const data = await aiRes.json();
-          text = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-          provider = `gemini:${m}`;
-          break outer;
+          const cand = data?.candidates?.[0];
+          const parts = cand?.content?.parts || [];
+          const text = parts.filter(p => !p.thought).map(p => p.text || '').join('');
+          result = toResult(text);
+          if (result) {
+            provider = `gemini:${m}`;
+            break outer;
+          }
+          lastError = `gemini ${m} unusable output (finishReason ${cand?.finishReason}, ${text.length} chars)`;
+          console.error('Gemini output not usable:', m, cand?.finishReason, text.length, text.slice(0, 200), '...', text.slice(-120));
+          break; // next model, then Groq
         }
         lastError = `gemini ${m} status ${aiRes.status}: ${(await aiRes.text()).slice(0, 300)}`;
-        if (!RETRYABLE.has(aiRes.status)) break; // e.g. retired model: next model
+        if (!RETRYABLE.has(aiRes.status)) break;
         if (attempt < 2) await sleep(2000);
       }
     }
   }
 
-  // 2) Groq fallback (OpenAI-compatible API). Runs only if Gemini gave no text.
+  // 2) Groq fallback. Runs if Gemini gave no usable proposal.
   const groqKey = process.env.GROQ_API_KEY;
-  if (!text && groqKey) {
+  if (!result && groqKey) {
     const timeLeft = 56000 - (Date.now() - start);
     if (timeLeft > 8000) {
+      const groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
       try {
         const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${groqKey}` },
           body: JSON.stringify({
-            model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+            model: groqModel,
             messages: [{ role: 'user', content: prompt }],
             response_format: { type: 'json_object' },
-            temperature: 0.6
+            temperature: 0.6,
+            max_tokens: 4000
           }),
           signal: AbortSignal.timeout(Math.min(25000, timeLeft))
         });
         if (groqRes.ok) {
           const data = await groqRes.json();
-          text = data?.choices?.[0]?.message?.content ?? '';
-          provider = `groq:${process.env.GROQ_MODEL || 'llama-3.3-70b-versatile'}`;
+          const text = data?.choices?.[0]?.message?.content ?? '';
+          result = toResult(text);
+          if (result) {
+            provider = `groq:${groqModel}`;
+          } else {
+            lastError += ` | groq unusable output: ${text.slice(0, 200)}`;
+          }
         } else {
           lastError += ` | groq status ${groqRes.status}: ${(await groqRes.text()).slice(0, 300)}`;
         }
@@ -138,24 +200,9 @@ module.exports = async (req, res) => {
     }
   }
 
-  if (!text) {
+  if (!result) {
     console.error('All AI providers failed:', lastError || 'no API keys configured');
     return res.status(502).json({ error: 'The AI is busy right now. Please wait a moment and try again.' });
-  }
-
-  text = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
-  const parsed = safeJson(text);
-  if (!parsed || typeof parsed !== 'object') {
-    console.error('AI returned non-JSON text:', provider, text.slice(0, 300));
-    return res.status(502).json({ error: 'Could not read the AI response. Please try again.' });
-  }
-
-  const result = {};
-  for (const key of SECTION_KEYS) {
-    result[key] = typeof parsed[key] === 'string' ? parsed[key] : '';
-  }
-  if (!result.executive_summary) {
-    return res.status(502).json({ error: 'The AI response was incomplete. Please try again.' });
   }
 
   const sheetSaved = await logToSheet('generated', {
