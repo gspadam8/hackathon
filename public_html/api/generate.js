@@ -42,7 +42,7 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: 'Server is not configured. Please contact the site owner.' });
   }
 
-  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 
   const prompt = [
     'You write B2B proposals. Return ONLY a JSON object with these string keys:',
