@@ -90,11 +90,12 @@ module.exports = async (req, res) => {
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
           }),
-          signal: AbortSignal.timeout(Math.min(27000, remaining))
+          signal: AbortSignal.timeout(Math.min(20000, remaining))
         });
       } catch (err) {
         lastError = `${m}: ${err.message}`;
         aiRes = null;
+        break; // timeout or network error: skip to the next model
       }
 
       if (aiRes && aiRes.ok) break outer;
