@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Results | ProposalForge AI</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.5}
+:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}
+header{background:#0f172a;color:#fff;padding:14px clamp(16px,4vw,32px);display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header h1{margin:0;font-size:1.1rem}
+header nav{display:flex;gap:14px;flex-wrap:wrap}
+header a{color:#cbd5e1;text-decoration:none;font-size:.92rem}
+header a:hover{color:#fff}
+main{max-width:1280px;margin:0 auto;padding:clamp(16px,3vw,28px)}
+.btn{font:inherit;font-weight:600;font-size:.92rem;min-height:42px;padding:9px 14px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;cursor:pointer;touch-action:manipulation}
+.btn:hover{background:#f1f5f9}
+.btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+.btn.primary:hover{background:#1d4ed8}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:clamp(16px,2.5vw,22px)}
+.gate{max-width:420px;margin:12vh auto 0}
+.gate h2{margin:0 0 6px;font-size:1.25rem}
+.gate p{color:#475569;margin:0 0 18px}
+label{display:block;font-weight:600;font-size:.85rem;margin:0 0 6px;color:#1e293b}
+input,select{width:100%;font:inherit;font-size:16px;min-height:42px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;color:#0f172a}
+.msg{font-size:.9rem;margin:10px 0 0;min-height:1.2em}
+.msg.err{color:#b91c1c}
+.banner{padding:12px 14px;border-radius:10px;font-size:.92rem;margin:0 0 16px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:18px}
+.top h2{margin:0;font-size:clamp(1.3rem,3vw,1.7rem)}
+.top .meta{color:#64748b;font-size:.88rem}
+.top .actions{display:flex;gap:8px;flex-wrap:wrap}
+.kpis{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-bottom:18px}
+.kpi .label{font-size:.82rem;color:#64748b;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.kpi .value{font-size:clamp(1.5rem,3vw,2rem);font-weight:750;margin-top:4px}
+.kpi .sub{font-size:.85rem;color:#64748b}
+.filters{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end;margin-bottom:18px}
+.filters .search{grid-column:span 2}
+@media (max-width:640px){.filters .search{grid-column:1 / -1}}
+.filters .reset{display:flex;gap:8px}
+.grid2{display:grid;gap:16px;grid-template-columns:1fr;margin-bottom:18px}
+@media (min-width:900px){.grid2{grid-template-columns:1fr 1.4fr}}
+h3{font-size:1rem;margin:0 0 14px}
+.bar-row{display:grid;grid-template-columns:minmax(90px,140px) 1fr 40px;gap:10px;align-items:center;margin-bottom:10px;font-size:.9rem}
+.bar-track{background:#e2e8f0;border-radius:999px;height:10px;overflow:hidden}
+.bar-fill{background:#2563eb;height:100%;border-radius:999px}
+.days{display:flex;align-items:flex-end;gap:6px;height:150px;padding-top:6px}
+.day{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;min-width:0}
+.day .col{width:100%;max-width:28px;background:#14b8a6;border-radius:6px 6px 2px 2px;min-height:2px}
+.day .n{font-size:.72rem;color:#475569;margin-bottom:4px}
+.day .d{font-size:.68rem;color:#64748b;margin-top:6px;white-space:nowrap}
+.table-wrap{overflow-x:auto;border:1px solid #e2e8f0;border-radius:12px;background:#fff}
+table{width:100%;border-collapse:collapse;font-size:.9rem;min-width:820px}
+th,td{text-align:left;padding:11px 12px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+th{background:#f8fafc;font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:#475569;position:sticky;top:0}
+tbody tr:hover{background:#f8fafc}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.78rem;font-weight:600}
+.pill.generated{background:#eff6ff;color:#1d4ed8}
+.pill.sent{background:#ecfdf5;color:#047857}
+.pill.test{background:#f1f5f9;color:#475569}
+.empty{text-align:center;padding:40px 16px;color:#64748b}
+.pager{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;font-size:.9rem;color:#475569}
+.pager .btns{display:flex;gap:8px}
+.skeleton{height:14px;background:linear-gradient(90deg,#e2e8f0,#f1f5f9,#e2e8f0);background-size:200% 100%;border-radius:6px;animation:sh 1.2s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.skeleton{animation:none}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ProposalForge AI · Results</h1>
+  <nav>
+    <a href="/">Back to app</a>
+    <a href="/#features">Features</a>
+  </nav>
+</header>
+
+<main>
+  <!-- Gate: asks for the dashboard key -->
+  <section id="gate" class="gate card" hidden>
+    <h2>Dashboard access</h2>
+    <p>Enter the dashboard key to view proposal results. The key is kept only for this browser tab.</p>
+    <form id="gateForm" novalidate>
+      <label for="keyInput">Dashboard key</label>
+      <input id="keyInput" type="password" autocomplete="current-password" required>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn primary" type="submit" id="unlockBtn" style="width:100%">Open dashboard</button>
+      </div>
+      <p id="gateMsg" class="msg err" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Dashboard -->
+  <section id="dash" hidden>
+    <div class="top">
+      <div>
+        <h2>Proposal results</h2>
+        <div class="meta" id="updated">Loading…</div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="refreshBtn">Refresh</button>
+        <button class="btn" id="exportBtn">Export CSV</button>
+        <button class="btn" id="logoutBtn">Lock</button>
+      </div>
+    </div>
+
+    <div id="errorBox" class="banner" hidden role="alert"></div>
+
+    <div class="kpis" id="kpis">
+      <div class="card kpi"><div class="label">Proposals generated</div><div class="value skeleton" style="height:28px;width:60%"></div></div>
+      <div class="card kpi"><div class="label">Emails sent</div><div class="value skeleton" style="height:28px;width:60%"></div></div>
+      <div class="card kpi"><div class="label">Recipients</div><div class="value skeleton" style="height:28px;width:60%"></div></div>
+      <div class="card kpi"><div class="label">Send rate</div><div class="value skeleton" style="height:28px;width:60%"></div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:18px">
+      <div class="filters">
+        <div class="search">
+          <label for="search">Search</label>
+          <input id="search" type="search" placeholder="Client, contact, email, or title">
+        </div>
+        <div>
+          <label for="fEvent">Event</label>
+          <select id="fEvent">
+            <option value="">All events</option>
+            <option value="generated">Generated</option>
+            <option value="sent">Sent</option>
+          </select>
+        </div>
+        <div>
+          <label for="fType">Proposal type</label>
+          <select id="fType"><option value="">All types</option></select>
+        </div>
+        <div>
+          <label for="fTone">Tone</label>
+          <select id="fTone"><option value="">All tones</option></select>
+        </div>
+        <div>
+          <label for="fFrom">From</label>
+          <input id="fFrom" type="date">
+        </div>
+        <div>
+          <label for="fTo">To</label>
+          <input id="fTo" type="date">
+        </div>
+        <div class="reset">
+          <button class="btn" id="resetBtn" style="width:100%">Reset filters</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h3>Proposals by type</h3>
+        <div id="typeBars"></div>
+      </div>
+      <div class="card">
+        <h3>Activity, last 14 days</h3>
+        <div class="days" id="dayChart"></div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th><th>Event</th><th>Client</th><th>Type</th><th>Tone</th>
+            <th>Title</th><th>Contact</th><th>Email</th><th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <span id="pageInfo"></span>
+      <div class="btns">
+        <button class="btn" id="prevBtn">Previous</button>
+        <button class="btn" id="nextBtn">Next</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const KEY = 'pf_dash_key';
+  const PER_PAGE = 20;
+  let rows = [];
+  let filtered = [];
+  let page = 1;
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = ts => { const d = new Date(ts); return isNaN(d) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
+  const dayKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+  function showGate(msg) {
+    $('gate').hidden = false;
+    $('dash').hidden = true;
+    $('gateMsg').textContent = msg || '';
+  }
+  function showError(msg) {
+    const box = $('errorBox');
+    box.textContent = msg;
+    box.hidden = !msg;
+  }
+
+  async function load() {
+    const key = sessionStorage.getItem(KEY);
+    if (!key) { showGate(); return; }
+    $('refreshBtn').disabled = true;
+    try {
+      const res = await fetch('/api/results', { headers: { 'x-dashboard-key': key }, cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        sessionStorage.removeItem(KEY);
+        showGate('That dashboard key is not correct.');
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || 'Could not load results.');
+      rows = (data.rows || []).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      $('gate').hidden = true;
+      $('dash').hidden = false;
+      showError('');
+      $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
+      fillSelect('fType', [...new Set(rows.map(r => r.type).filter(Boolean))]);
+      fillSelect('fTone', [...new Set(rows.map(r => r.tone).filter(Boolean))]);
+      applyFilters();
+    } catch (err) {
+      $('gate').hidden = true;
+      $('dash').hidden = false;
+      showError(err.message || 'Network error. Try again.');
+      if (!rows.length) { $('kpis').hidden = true; }
+    } finally {
+      $('refreshBtn').disabled = false;
+    }
+  }
+
+  function fillSelect(id, values) {
+    const sel = $(id);
+    const current = sel.value;
+    const first = sel.options[0].outerHTML;
+    sel.innerHTML = first + values.sort().map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    if (values.includes(current)) sel.value = current;
+  }
+
+  function inRange(ts) {
+    const from = $('fFrom').value;
+    const to = $('fTo').value;
+    if (!from && !to) return true;
+    const d = new Date(ts);
+    if (isNaN(d)) return false;
+    if (from && d < new Date(from + 'T00:00:00')) return false;
+    if (to && d > new Date(to + 'T23:59:59')) return false;
+    return true;
+  }
+
+  function applyFilters() {
+    const q = $('search').value.trim().toLowerCase();
+    const ev = $('fEvent').value;
+    const ty = $('fType').value;
+    const tn = $('fTone').value;
+    filtered = rows.filter(r =>
+      (!q || [r.client, r.contact_name, r.client_email, r.title].join(' ').toLowerCase().includes(q)) &&
+      (!ev || r.event === ev) &&
+      (!ty || r.type === ty) &&
+      (!tn || r.tone === tn) &&
+      inRange(r.timestamp)
+    );
+    page = 1;
+    render();
+  }
+
+  function render() {
+    renderKpis();
+    renderTypes();
+    renderDays();
+    renderTable();
+  }
+
+  function renderKpis() {
+    const gen = filtered.filter(r => r.event === 'generated').length;
+    const sent = filtered.filter(r => r.event === 'sent').length;
+    const recipients = new Set(filtered.filter(r => r.event === 'sent' && r.client_email).map(r => r.client_email.toLowerCase())).size;
+    const rate = gen ? Math.round((sent / gen) * 100) : 0;
+    $('kpis').innerHTML = `
+      <div class="card kpi"><div class="label">Proposals generated</div><div class="value">${gen}</div><div class="sub">In the selected view</div></div>
+      <div class="card kpi"><div class="label">Emails sent</div><div class="value">${sent}</div><div class="sub">Proposals emailed to clients</div></div>
+      <div class="card kpi"><div class="label">Recipients</div><div class="value">${recipients}</div><div class="sub">Unique client email addresses</div></div>
+      <div class="card kpi"><div class="label">Send rate</div><div class="value">${rate}%</div><div class="sub">Emails sent per proposal</div></div>`;
+  }
+
+  function renderTypes() {
+    const counts = {};
+    filtered.filter(r => r.event === 'generated' && r.type).forEach(r => { counts[r.type] = (counts[r.type] || 0) + 1; });
+    const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...entries.map(e => e[1]));
+    $('typeBars').innerHTML = entries.length
+      ? entries.map(([name, n]) => `
+          <div class="bar-row">
+            <span>${esc(name)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${(n / max) * 100}%"></div></div>
+            <strong>${n}</strong>
+          </div>`).join('')
+      : '<p class="empty" style="padding:20px 0">No proposals in this view.</p>';
+  }
+
+  function renderDays() {
+    const days = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      days.push({ key: dayKey(d), label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), n: 0 });
+    }
+    const index = Object.fromEntries(days.map((d, i) => [d.key, i]));
+    filtered.forEach(r => {
+      const d = new Date(r.timestamp);
+      if (isNaN(d)) return;
+      const i = index[dayKey(d)];
+      if (i !== undefined) days[i].n++;
+    });
+    const max = Math.max(1, ...days.map(d => d.n));
+    $('dayChart').innerHTML = days.map(d => `
+      <div class="day" title="${esc(d.label)}: ${d.n}">
+        <span class="n">${d.n || ''}</span>
+        <div class="col" style="height:${(d.n / max) * 100}%"></div>
+        <span class="d">${esc(d.label)}</span>
+      </div>`).join('');
+  }
+
+  function renderTable() {
+    const total = filtered.length;
+    const pages = Math.max(1, Math.ceil(total / PER_PAGE));
+    if (page > pages) page = pages;
+    const slice = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+
+    $('tbody').innerHTML = slice.length
+      ? slice.map(r => `
+          <tr>
+            <td>${esc(fmt(r.timestamp))}</td>
+            <td><span class="pill ${esc(r.event)}">${esc(r.event)}</span></td>
+            <td>${esc(r.client)}</td>
+            <td>${esc(r.type)}</td>
+            <td>${esc(r.tone)}</td>
+            <td>${esc(r.title)}</td>
+            <td>${esc(r.contact_name)}</td>
+            <td>${esc(r.client_email)}</td>
+            <td>${esc(r.status)}</td>
+          </tr>`).join('')
+      : `<tr><td colspan="9" class="empty">No proposals match these filters.</td></tr>`;
+
+    $('pageInfo').textContent = total
+      ? `Showing ${(page - 1) * PER_PAGE + 1}–${Math.min(page * PER_PAGE, total)} of ${total}`
+      : '';
+    $('prevBtn').disabled = page <= 1;
+    $('nextBtn').disabled = page >= pages;
+  }
+
+  function exportCsv() {
+    const cols = ['timestamp', 'event', 'client', 'audience', 'type', 'tone', 'timeline', 'pricing', 'title', 'contact_name', 'client_email', 'status'];
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [cols.join(',')].concat(filtered.map(r => cols.map(c => q(r[c])).join(',')));
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'proposalforge-results.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  $('gateForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const key = $('keyInput').value.trim();
+    if (!key) { $('gateMsg').textContent = 'Enter the dashboard key.'; return; }
+    sessionStorage.setItem(KEY, key);
+    $('keyInput').value = '';
+    load();
+  });
+
+  ['search', 'fEvent', 'fType', 'fTone', 'fFrom', 'fTo'].forEach(id => {
+    $(id).addEventListener('input', applyFilters);
+    $(id).addEventListener('change', applyFilters);
+  });
+  $('resetBtn').addEventListener('click', () => {
+    ['search', 'fEvent', 'fType', 'fTone', 'fFrom', 'fTo'].forEach(id => { $(id).value = ''; });
+    applyFilters();
+  });
+  $('refreshBtn').addEventListener('click', load);
+  $('exportBtn').addEventListener('click', exportCsv);
+  $('prevBtn').addEventListener('click', () => { page--; renderTable(); });
+  $('nextBtn').addEventListener('click', () => { page++; renderTable(); });
+  $('logoutBtn').addEventListener('click', () => {
+    sessionStorage.removeItem(KEY);
+    rows = [];
+    showGate();
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>
