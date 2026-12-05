@@ -31,7 +31,7 @@ module.exports = async function logToSheet(event, row) {
       let host = 'unknown';
       try { host = res.url ? new URL(res.url).host : 'unknown'; } catch { /* ignore */ }
       console.error(
-        'Sheet rejected row:',
+        'SHEET-V3 rejected row:',
         data.error || `HTTP ${res.status}`,
         '| final host:', host,
         '| content-type:', res.headers.get('content-type') || 'none',
